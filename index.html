@@ -1,0 +1,1047 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#07080d" />
+  <meta name="description" content="WebAR-демо: перенесите 3D-объект к себе в комнату прямо из браузера." />
+  <title>AR Portal — 3D в твоей комнате</title>
+
+  <!-- Google <model-viewer>: WebXR (Android Chrome), Scene Viewer (Android), Quick Look (iOS) -->
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+  <!-- Генератор QR-кода для десктопа (если не загрузится — есть запасной вариант) -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js" defer></script>
+
+  <style>
+    :root {
+      --bg: #07080d;
+      --glass: rgba(22, 24, 36, 0.55);
+      --glass-strong: rgba(22, 24, 36, 0.78);
+      --stroke: rgba(255, 255, 255, 0.10);
+      --stroke-hi: rgba(255, 255, 255, 0.22);
+      --text: #f2f3f8;
+      --muted: rgba(242, 243, 248, 0.58);
+      --accent: #7c5cff;
+      --accent-2: #22d3ee;
+      --radius: 20px;
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-t: env(safe-area-inset-top, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+
+    /* ---------- Фон с мягкими световыми пятнами ---------- */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background:
+        radial-gradient(60vmax 60vmax at 15% 10%, rgba(124, 92, 255, 0.28), transparent 60%),
+        radial-gradient(50vmax 50vmax at 90% 85%, rgba(34, 211, 238, 0.20), transparent 60%),
+        radial-gradient(40vmax 40vmax at 80% 10%, rgba(236, 72, 153, 0.12), transparent 60%),
+        var(--bg);
+    }
+    .backdrop::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(ellipse at 50% 60%, #000 20%, transparent 70%);
+      -webkit-mask-image: radial-gradient(ellipse at 50% 60%, #000 20%, transparent 70%);
+    }
+
+    /* ---------- 3D-вьюер ---------- */
+    model-viewer {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: transparent;
+      --poster-color: transparent;
+      --progress-bar-color: transparent;
+    }
+
+    /* ---------- Стеклянные панели ---------- */
+    .glass {
+      background: var(--glass);
+      border: 1px solid var(--stroke);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    /* ---------- Верхняя панель ---------- */
+    .topbar {
+      position: fixed;
+      top: calc(12px + var(--safe-t));
+      left: 12px;
+      right: 12px;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px 10px 16px;
+      border-radius: 999px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      font-size: 15px;
+      white-space: nowrap;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 12px var(--accent);
+      animation: pulse 2.4s ease-in-out infinite;
+    }
+    .brand small { color: var(--muted); font-weight: 500; }
+    @keyframes pulse { 50% { transform: scale(1.35); box-shadow: 0 0 22px var(--accent-2); } }
+
+    .icon-btn {
+      appearance: none;
+      border: 1px solid var(--stroke);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.15s;
+    }
+    .icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
+    .icon-btn:active { transform: scale(0.92); }
+    .icon-btn svg { width: 18px; height: 18px; }
+    .top-actions { display: flex; gap: 8px; }
+
+    /* ---------- Подсказка ---------- */
+    .hint {
+      position: fixed;
+      left: 50%;
+      top: calc(76px + var(--safe-t));
+      transform: translateX(-50%);
+      z-index: 9;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      color: var(--text);
+      max-width: calc(100% - 24px);
+      transition: opacity 0.4s, transform 0.4s;
+    }
+    .hint.hidden { opacity: 0; transform: translate(-50%, -10px); pointer-events: none; }
+    .hint .emoji { font-size: 16px; }
+
+    /* ---------- Нижняя панель управления ---------- */
+    .dock {
+      position: fixed;
+      left: 50%;
+      bottom: calc(12px + var(--safe-b));
+      transform: translateX(-50%);
+      z-index: 10;
+      width: min(560px, calc(100% - 24px));
+      border-radius: 26px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .row { display: flex; align-items: center; gap: 10px; }
+    .row-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: var(--muted);
+      min-width: 64px;
+    }
+    .scroller {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding: 2px;
+      flex: 1;
+    }
+    .scroller::-webkit-scrollbar { display: none; }
+
+    /* Табы моделей */
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 4px;
+      border-radius: 16px;
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid var(--stroke);
+    }
+    .tab {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 10px 6px;
+      border-radius: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.25s, color 0.25s;
+    }
+    .tab .ico { font-size: 16px; }
+    .tab.active {
+      color: var(--text);
+      background: linear-gradient(135deg, rgba(124, 92, 255, 0.55), rgba(34, 211, 238, 0.35));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 18px rgba(124, 92, 255, 0.35);
+    }
+
+    /* Цветовые свотчи */
+    .swatch {
+      flex: 0 0 auto;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.15);
+      cursor: pointer;
+      position: relative;
+      transition: transform 0.15s, border-color 0.2s;
+    }
+    .swatch:active { transform: scale(0.88); }
+    .swatch.active { border-color: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12); }
+    .swatch.original {
+      background: conic-gradient(#ff6b6b, #ffd93d, #6bff95, #4dd8ff, #b46bff, #ff6b6b);
+    }
+    .swatch.original::after {
+      content: "↺";
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      font-weight: 700;
+      color: #111;
+    }
+
+    /* Чипы анимаций */
+    .chip {
+      flex: 0 0 auto;
+      appearance: none;
+      border: 1px solid var(--stroke);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      font: inherit;
+      font-size: 12.5px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+      white-space: nowrap;
+    }
+    .chip:hover { background: rgba(255, 255, 255, 0.1); }
+    .chip.active { border-color: var(--accent-2); background: rgba(34, 211, 238, 0.16); }
+    .chip.muted { color: var(--muted); cursor: default; }
+
+    /* Главная кнопка AR */
+    .ar-btn {
+      appearance: none;
+      border: 0;
+      width: 100%;
+      padding: 15px 18px;
+      border-radius: 18px;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: linear-gradient(135deg, var(--accent), #5b8cff 55%, var(--accent-2));
+      background-size: 200% 200%;
+      animation: shimmer 5s ease infinite;
+      box-shadow: 0 10px 30px rgba(124, 92, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+      transition: transform 0.15s;
+    }
+    .ar-btn:active { transform: scale(0.97); }
+    .ar-btn svg { width: 20px; height: 20px; }
+    .ar-btn[disabled] { filter: grayscale(0.7); opacity: 0.6; cursor: default; animation: none; }
+    @keyframes shimmer { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+
+    /* ---------- Загрузка ---------- */
+    .loader {
+      position: fixed;
+      left: 50%;
+      top: 45%;
+      transform: translate(-50%, -50%);
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      pointer-events: none;
+      transition: opacity 0.4s;
+    }
+    .loader.hidden { opacity: 0; }
+    .ring {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: conic-gradient(var(--accent-2) calc(var(--p, 0) * 1%), rgba(255, 255, 255, 0.08) 0);
+      mask: radial-gradient(circle, transparent 55%, #000 56%);
+      -webkit-mask: radial-gradient(circle, transparent 55%, #000 56%);
+      transition: background 0.2s;
+    }
+    .loader-text { font-size: 13px; color: var(--muted); }
+
+    /* ---------- Плашка для десктопа (QR) ---------- */
+    .desktop-card {
+      position: fixed;
+      right: 20px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 11;
+      width: 250px;
+      padding: 18px;
+      border-radius: var(--radius);
+      text-align: center;
+      display: none;
+    }
+    .desktop-card.show { display: block; animation: slideIn 0.5s cubic-bezier(.2, .8, .2, 1); }
+    @keyframes slideIn { from { opacity: 0; transform: translate(20px, -50%); } }
+    .desktop-card h3 { margin: 4px 0 6px; font-size: 16px; }
+    .desktop-card p { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+    .qr-box {
+      background: #fff;
+      border-radius: 14px;
+      padding: 12px;
+      display: grid;
+      place-items: center;
+      aspect-ratio: 1;
+    }
+    .qr-box svg, .qr-box img { width: 100%; height: 100%; display: block; }
+    .desktop-card .close {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 28px;
+      height: 28px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--stroke-hi);
+      color: var(--muted);
+    }
+    .url-line {
+      margin-top: 10px;
+      font-size: 11px;
+      color: var(--muted);
+      word-break: break-all;
+      user-select: all;
+    }
+
+    /* ---------- Тост ---------- */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(260px + var(--safe-b));
+      transform: translate(-50%, 20px);
+      z-index: 20;
+      padding: 10px 16px;
+      border-radius: 14px;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s, transform 0.3s;
+      max-width: calc(100% - 32px);
+      text-align: center;
+      background: var(--glass-strong);
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    /* ---------- Подсказка внутри AR-сессии (WebXR) ---------- */
+    .ar-prompt {
+      position: absolute;
+      left: 50%;
+      bottom: 22%;
+      transform: translateX(-50%);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      color: #fff;
+      font-size: 14px;
+      text-align: center;
+      padding: 14px 18px;
+      border-radius: 18px;
+      background: rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    model-viewer[ar-status="session-started"] .ar-prompt { display: flex; }
+    .phone {
+      width: 34px;
+      height: 56px;
+      border: 3px solid #fff;
+      border-radius: 8px;
+      animation: sweep 2.2s ease-in-out infinite;
+    }
+    @keyframes sweep {
+      0%, 100% { transform: translateX(-28px) rotate(-8deg); }
+      50% { transform: translateX(28px) rotate(8deg); }
+    }
+
+    /* Кнопка выхода из WebXR — стилизуем стандартный слот */
+    .ar-exit {
+      position: absolute;
+      top: calc(16px + var(--safe-t));
+      right: 16px;
+    }
+
+    /* ---------- Адаптив ---------- */
+    @media (max-width: 380px) {
+      .row-label { display: none; }
+      .brand small { display: none; }
+    }
+    @media (min-width: 900px) {
+      .dock { bottom: 24px; }
+      .hint { top: 84px; }
+    }
+    @media (max-width: 899px) {
+      .desktop-card {
+        right: 50%;
+        top: auto;
+        bottom: calc(270px + var(--safe-b));
+        transform: translateX(50%);
+        width: min(280px, calc(100% - 24px));
+      }
+      @keyframes slideIn { from { opacity: 0; transform: translate(50%, 20px); } }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="backdrop"></div>
+
+  <!-- ====== 3D / AR сцена ====== -->
+  <model-viewer
+    id="viewer"
+    src="https://modelviewer.dev/shared-assets/models/RobotExpressive.glb"
+    alt="Интерактивная 3D-модель"
+    ar
+    ar-modes="webxr scene-viewer quick-look"
+    ar-scale="auto"
+    ar-placement="floor"
+    camera-controls
+    touch-action="pan-y"
+    auto-rotate
+    auto-rotate-delay="1500"
+    rotation-per-second="18deg"
+    interaction-prompt="auto"
+    shadow-intensity="1.2"
+    shadow-softness="0.8"
+    environment-image="neutral"
+    exposure="1.05"
+    camera-orbit="25deg 75deg 115%"
+    autoplay
+    animation-name="Dance"
+    crossorigin="anonymous"
+  >
+    <!-- Своя кнопка AR вместо стандартной -->
+    <button slot="ar-button" id="arButton" class="ar-btn" style="display:none"></button>
+
+    <!-- Подсказка внутри WebXR-сессии (Android Chrome) -->
+    <div slot="ar-prompt" class="ar-prompt">
+      <div class="phone"></div>
+      <div>Медленно поводите телефоном,<br />направив камеру на пол</div>
+    </div>
+  </model-viewer>
+
+  <!-- ====== Верхняя панель ====== -->
+  <header class="topbar glass">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      AR Portal <small>· WebAR демо</small>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="snapBtn" title="Сохранить скриншот" aria-label="Сохранить скриншот">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      </button>
+      <button class="icon-btn" id="shareBtn" title="Поделиться ссылкой" aria-label="Поделиться ссылкой">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ====== Подсказка ====== -->
+  <div class="hint glass" id="hint">
+    <span class="emoji" id="hintEmoji">👆</span>
+    <span id="hintText">Крутите модель пальцем, затем жмите «Смотреть в комнате»</span>
+  </div>
+
+  <!-- ====== Загрузка ====== -->
+  <div class="loader" id="loader">
+    <div class="ring" id="ring"></div>
+    <div class="loader-text" id="loaderText">Загружаем модель… 0%</div>
+  </div>
+
+  <!-- ====== Плашка для ПК ====== -->
+  <aside class="desktop-card glass" id="desktopCard">
+    <button class="icon-btn close" id="closeCard" aria-label="Закрыть">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+    </button>
+    <span class="badge">💻 Режим 3D-просмотра</span>
+    <h3>Откройте на телефоне</h3>
+    <p>AR работает на смартфонах. Наведите камеру телефона на QR-код — и поставьте модель у себя на полу.</p>
+    <div class="qr-box" id="qrBox"></div>
+    <div class="url-line" id="urlLine"></div>
+  </aside>
+
+  <!-- ====== Нижний док ====== -->
+  <section class="dock glass" id="dock">
+    <div class="tabs" id="tabs"></div>
+
+    <div class="row">
+      <span class="row-label">Цвет</span>
+      <div class="scroller" id="swatches"></div>
+    </div>
+
+    <div class="row">
+      <span class="row-label">Анимация</span>
+      <div class="scroller" id="anims"></div>
+    </div>
+
+    <!-- Копия AR-кнопки, видимая всегда: на поддерживаемых устройствах вызывает AR -->
+    <button class="ar-btn" id="arMain" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+      <span id="arMainText">Загрузка…</span>
+    </button>
+  </section>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    /* =========================================================
+       Конфигурация моделей (все ссылки публичные, CORS открыт)
+       ========================================================= */
+    const MODELS = [
+      {
+        id: "robot",
+        label: "Робот",
+        icon: "🤖",
+        src: "https://modelviewer.dev/shared-assets/models/RobotExpressive.glb",
+        defaultAnimation: "Dance",
+        targetHeight: 2.5, /* в файле робот 4,5 м — уменьшаем до 1,3 м */
+        orbit: "25deg 75deg 115%",
+        hint: "Робот танцует! Выберите другую анимацию или цвет"
+      },
+      {
+        id: "astronaut",
+        label: "Космонавт",
+        icon: "🧑‍🚀",
+        src: "https://modelviewer.dev/shared-assets/models/Astronaut.glb",
+        defaultAnimation: null,
+        targetHeight: 1.85,
+        orbit: "30deg 80deg 115%",
+        hint: "Космонавт в полный рост — поставьте его рядом с собой"
+      },
+      {
+        id: "horse",
+        label: "Лошадь",
+        icon: "🐎",
+        src: "https://modelviewer.dev/shared-assets/models/Horse.glb",
+        defaultAnimation: null,
+        targetHeight: 1.7, /* в файле лошадь высотой 182 м (!) — без этого в AR она «исчезает» */
+        orbit: "60deg 75deg 115%",
+        hint: "Настоящая лошадь в натуральную величину у вас в комнате"
+      }
+    ];
+
+    const COLORS = [
+      { name: "Оригинал", value: null },
+      { name: "Неон", value: "#7c5cff" },
+      { name: "Циан", value: "#22d3ee" },
+      { name: "Закат", value: "#ff7a59" },
+      { name: "Лайм", value: "#a3e635" },
+      { name: "Роза", value: "#f472b6" },
+      { name: "Золото", value: "#fbbf24" },
+      { name: "Графит", value: "#4b5563" }
+    ];
+
+    /* Красивые русские названия анимаций робота */
+    const ANIM_LABELS = {
+      Dance: "💃 Танец", Wave: "👋 Привет", Jump: "🦘 Прыжок", ThumbsUp: "👍 Лайк",
+      Yes: "✅ Да", No: "❌ Нет", Punch: "🥊 Удар", Running: "🏃 Бег", Walking: "🚶 Шаг",
+      Idle: "🧍 Покой", Sitting: "🪑 Сесть", Standing: "🧍 Встать", Death: "💀 Упасть",
+      WalkJump: "🤸 Прыжок с шагом", horse_A_: "🐎 Галоп"
+    };
+    const ANIM_ORDER = ["Dance", "Wave", "ThumbsUp", "Jump", "Yes", "No", "Punch", "Running", "Walking", "Idle", "Sitting", "Death"];
+
+    /* =========================================================
+       Ссылки на DOM
+       ========================================================= */
+    const viewer = document.getElementById("viewer");
+    const tabsEl = document.getElementById("tabs");
+    const swatchesEl = document.getElementById("swatches");
+    const animsEl = document.getElementById("anims");
+    const arMain = document.getElementById("arMain");
+    const arMainText = document.getElementById("arMainText");
+    const hint = document.getElementById("hint");
+    const hintText = document.getElementById("hintText");
+    const hintEmoji = document.getElementById("hintEmoji");
+    const loader = document.getElementById("loader");
+    const ring = document.getElementById("ring");
+    const loaderText = document.getElementById("loaderText");
+    const desktopCard = document.getElementById("desktopCard");
+    const toastEl = document.getElementById("toast");
+
+    let currentModel = MODELS[0];
+    let currentColor = null;
+    let originalColors = [];
+    let hintTimer = null;
+    let toastTimer = null;
+
+    /* =========================================================
+       Определение окружения
+       ========================================================= */
+    const ua = navigator.userAgent || "";
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const isMobile = isIOS || isAndroid;
+    /* Встроенные браузеры мессенджеров часто блокируют AR */
+    const isInApp = /Instagram|FBAN|FBAV|FB_IAB|Line\/|Telegram|VKClient|TikTok|Snapchat|MicroMessenger|; wv\)/i.test(ua);
+
+    /* =========================================================
+       UI-хелперы
+       ========================================================= */
+    function setHint(emoji, text, autoHideMs) {
+      hintEmoji.textContent = emoji;
+      hintText.textContent = text;
+      hint.classList.remove("hidden");
+      clearTimeout(hintTimer);
+      if (autoHideMs) hintTimer = setTimeout(() => hint.classList.add("hidden"), autoHideMs);
+    }
+
+    function toast(text, ms = 2600) {
+      toastEl.textContent = text;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), ms);
+    }
+
+    /* =========================================================
+       Табы моделей
+       ========================================================= */
+    function renderTabs() {
+      tabsEl.innerHTML = "";
+      MODELS.forEach((m) => {
+        const b = document.createElement("button");
+        b.className = "tab" + (m.id === currentModel.id ? " active" : "");
+        b.innerHTML = `<span class="ico">${m.icon}</span><span>${m.label}</span>`;
+        b.addEventListener("click", () => switchModel(m));
+        tabsEl.appendChild(b);
+      });
+    }
+
+    function switchModel(m) {
+      if (m.id === currentModel.id) return;
+      currentModel = m;
+      currentColor = null;
+      renderTabs();
+      renderSwatches();
+      animsEl.innerHTML = `<span class="chip muted">Загрузка…</span>`;
+      showLoader(0);
+      viewer.removeAttribute("animation-name");
+      if (m.defaultAnimation) viewer.setAttribute("animation-name", m.defaultAnimation);
+      viewer.cameraOrbit = m.orbit;
+      viewer.scale = "1 1 1";
+      viewer.src = m.src;
+    }
+
+    /* =========================================================
+       Цвета (тонирование всех материалов с сохранением текстур)
+       ========================================================= */
+    function hexToLinear(hex) {
+      const n = parseInt(hex.slice(1), 16);
+      const srgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+      return srgb.map((c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+    }
+
+    function cacheOriginalColors() {
+      const mats = viewer.model ? viewer.model.materials : [];
+      originalColors = mats.map((mat) => [...mat.pbrMetallicRoughness.baseColorFactor]);
+    }
+
+    function applyColor(hex) {
+      if (!viewer.model) return;
+      const mats = viewer.model.materials;
+      const tint = hex ? hexToLinear(hex) : null;
+      mats.forEach((mat, i) => {
+        const orig = originalColors[i] || [1, 1, 1, 1];
+        if (!tint) {
+          mat.pbrMetallicRoughness.setBaseColorFactor(orig);
+          return;
+        }
+        /* Яркость оригинала сохраняем, оттенок берём из выбранного цвета —
+           так тёмные детали остаются тёмными, а светлые окрашиваются */
+        const lum = 0.2126 * orig[0] + 0.7152 * orig[1] + 0.0722 * orig[2];
+        /* Почти чёрные детали (глаза, суставы) не трогаем — сохраняем контраст */
+        if (lum < 0.06) {
+          mat.pbrMetallicRoughness.setBaseColorFactor(orig);
+          return;
+        }
+        const k = Math.min(1, 0.35 + lum * 1.4);
+        mat.pbrMetallicRoughness.setBaseColorFactor([
+          Math.min(1, tint[0] * k),
+          Math.min(1, tint[1] * k),
+          Math.min(1, tint[2] * k),
+          orig[3]
+        ]);
+      });
+    }
+
+    function renderSwatches() {
+      swatchesEl.innerHTML = "";
+      COLORS.forEach((c) => {
+        const s = document.createElement("button");
+        s.className = "swatch" + (c.value === null ? " original" : "") + (c.value === currentColor ? " active" : "");
+        if (c.value) s.style.background = c.value;
+        s.title = c.name;
+        s.setAttribute("aria-label", c.name);
+        s.addEventListener("click", () => {
+          currentColor = c.value;
+          applyColor(c.value);
+          renderSwatches();
+          if (c.value) toast(`🎨 ${c.name} — цвет сохранится и в AR`);
+        });
+        swatchesEl.appendChild(s);
+      });
+    }
+
+    /* =========================================================
+       Анимации
+       ========================================================= */
+    function renderAnimations() {
+      const list = viewer.availableAnimations || [];
+      animsEl.innerHTML = "";
+
+      if (!list.length) {
+        const auto = document.createElement("button");
+        auto.className = "chip" + (viewer.autoRotate ? " active" : "");
+        auto.textContent = "🔄 Автовращение";
+        auto.addEventListener("click", () => {
+          viewer.autoRotate = !viewer.autoRotate;
+          auto.classList.toggle("active", viewer.autoRotate);
+        });
+        animsEl.appendChild(auto);
+
+        const spin = document.createElement("button");
+        spin.className = "chip";
+        spin.textContent = "🎯 Сбросить вид";
+        spin.addEventListener("click", resetView);
+        animsEl.appendChild(spin);
+
+        const note = document.createElement("span");
+        note.className = "chip muted";
+        note.textContent = "Без анимации";
+        animsEl.appendChild(note);
+        return;
+      }
+
+      const sorted = [...list].sort((a, b) => {
+        const ia = ANIM_ORDER.indexOf(a), ib = ANIM_ORDER.indexOf(b);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+
+      if (!viewer.animationName || !list.includes(viewer.animationName)) {
+        viewer.animationName = sorted[0];
+      }
+
+      const playPause = document.createElement("button");
+      playPause.className = "chip";
+      const updatePP = () => (playPause.textContent = viewer.paused ? "▶︎ Играть" : "⏸ Пауза");
+      updatePP();
+      playPause.addEventListener("click", () => {
+        if (viewer.paused) viewer.play(); else viewer.pause();
+        updatePP();
+      });
+      animsEl.appendChild(playPause);
+
+      sorted.forEach((name) => {
+        const b = document.createElement("button");
+        b.className = "chip" + (name === viewer.animationName ? " active" : "");
+        b.textContent = ANIM_LABELS[name] || "🎬 " + name;
+        b.addEventListener("click", () => {
+          viewer.animationName = name;
+          viewer.currentTime = 0;
+          viewer.play();
+          updatePP();
+          animsEl.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+          b.classList.add("active");
+        });
+        animsEl.appendChild(b);
+      });
+
+      if (!viewer.paused) return;
+      viewer.play();
+      updatePP();
+    }
+
+    function resetView() {
+      viewer.cameraOrbit = currentModel.orbit;
+      viewer.cameraTarget = "auto auto auto";
+      viewer.fieldOfView = "auto";
+      viewer.jumpCameraToGoal();
+    }
+
+    /* =========================================================
+       Загрузка
+       ========================================================= */
+    function showLoader(p) {
+      loader.classList.remove("hidden");
+      ring.style.setProperty("--p", Math.round(p * 100));
+      loaderText.textContent = `Загружаем модель… ${Math.round(p * 100)}%`;
+    }
+
+    viewer.addEventListener("progress", (e) => {
+      const p = e.detail.totalProgress;
+      showLoader(p);
+      if (p >= 1) setTimeout(() => loader.classList.add("hidden"), 300);
+    });
+
+    /* Приводим модель к реальному размеру в метрах.
+       В AR 1 единица модели = 1 метр, и если модель в файле огромная,
+       камера телефона оказывается внутри неё — объект мелькает и пропадает. */
+    function normalizeScale() {
+      const target = currentModel.targetHeight;
+      if (!target) return;
+      const current = parseFloat(String(viewer.scale).split(" ")[0]) || 1;
+      const rawHeight = viewer.getDimensions().y / current;
+      if (!rawHeight || !isFinite(rawHeight)) return;
+      const k = target / rawHeight;
+      viewer.scale = `${k} ${k} ${k}`;
+      viewer.updateFraming();
+    }
+
+    viewer.addEventListener("load", () => {
+      loader.classList.add("hidden");
+      normalizeScale();
+      cacheOriginalColors();
+      if (currentColor) applyColor(currentColor);
+      renderAnimations();
+      updateArAvailability();
+    });
+
+    viewer.addEventListener("error", () => {
+      loader.classList.add("hidden");
+      setHint("⚠️", "Не удалось загрузить модель. Проверьте интернет и обновите страницу");
+    });
+
+    /* =========================================================
+       AR: доступность, запуск, статусы
+       ========================================================= */
+    function updateArAvailability() {
+      const canAR = viewer.canActivateAR;
+
+      if (canAR) {
+        arMain.disabled = false;
+        arMainText.textContent = isIOS ? "Смотреть в комнате" : "Поставить в комнату";
+        desktopCard.classList.remove("show");
+        setHint("📱", isIOS
+          ? "Нажмите кнопку ниже — модель появится на полу через камеру"
+          : "Нажмите кнопку ниже и наведите камеру на пол", 7000);
+        return;
+      }
+
+      arMain.disabled = false;
+
+      if (isMobile && isInApp) {
+        arMainText.textContent = "Открыть в браузере для AR";
+        setHint("🧭", "AR не работает во встроенном браузере. Откройте ссылку в Safari или Chrome");
+        return;
+      }
+
+      if (isMobile) {
+        arMainText.textContent = "AR недоступен на этом устройстве";
+        arMain.disabled = true;
+        setHint("😔", "Устройство не поддерживает AR, но 3D можно крутить пальцем", 7000);
+        return;
+      }
+
+      /* Десктоп */
+      arMainText.textContent = "Открыть на телефоне";
+      setHint("🖱️", "Крутите мышкой, колесо — зум. Для AR отсканируйте QR-код", 8000);
+      showDesktopCard();
+    }
+
+    arMain.addEventListener("click", () => {
+      if (viewer.canActivateAR) {
+        viewer.activateAR();
+        return;
+      }
+      if (isMobile && isInApp) {
+        copyLink("Ссылка скопирована — вставьте её в Safari или Chrome");
+        return;
+      }
+      showDesktopCard(true);
+    });
+
+    viewer.addEventListener("ar-status", (e) => {
+      const s = e.detail.status;
+      if (s === "session-started") {
+        setHint("📷", "Наведите камеру на пол и медленно поводите телефоном");
+      } else if (s === "object-placed") {
+        setHint("✨", "Готово! Двигайте пальцем, щипок — масштаб, два пальца — поворот", 5000);
+      } else if (s === "failed") {
+        setHint("⚠️", "Не получилось запустить AR. Попробуйте при хорошем освещении", 6000);
+      } else if (s === "not-presenting") {
+        hint.classList.add("hidden");
+      }
+    });
+
+    /* Quick Look на iOS: модель показывается системным приложением */
+    viewer.addEventListener("quick-look-button-tapped", () => toast("Отличного шоу! 🚀"));
+
+    /* =========================================================
+       Плашка для ПК: QR-код
+       ========================================================= */
+    function pageUrl() {
+      return location.href.split("#")[0];
+    }
+
+    function renderQR() {
+      const box = document.getElementById("qrBox");
+      const url = pageUrl();
+      document.getElementById("urlLine").textContent = url;
+      if (box.dataset.done === url) return;
+      box.dataset.done = url;
+
+      if (typeof window.qrcode === "function") {
+        const qr = window.qrcode(0, "M");
+        qr.addData(url);
+        qr.make();
+        box.innerHTML = qr.createSvgTag(4, 0);
+      } else {
+        /* Запасной вариант, если CDN с библиотекой недоступен */
+        const img = new Image();
+        img.alt = "QR-код";
+        img.src = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=0&data=" + encodeURIComponent(url);
+        box.innerHTML = "";
+        box.appendChild(img);
+      }
+    }
+
+    function showDesktopCard(force) {
+      if (sessionStorage.getItem("qr-closed") && !force) return;
+      renderQR();
+      desktopCard.classList.add("show");
+    }
+
+    document.getElementById("closeCard").addEventListener("click", () => {
+      desktopCard.classList.remove("show");
+      sessionStorage.setItem("qr-closed", "1");
+    });
+
+    /* =========================================================
+       Скриншот и «поделиться»
+       ========================================================= */
+    document.getElementById("snapBtn").addEventListener("click", async () => {
+      try {
+        const blob = await viewer.toBlob({ mimeType: "image/png", idealAspect: false });
+        const file = new File([blob], `ar-portal-${currentModel.id}.png`, { type: "image/png" });
+        if (isMobile && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: "AR Portal" });
+          return;
+        }
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = file.name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        toast("📸 Скриншот сохранён");
+      } catch (err) {
+        if (err && err.name !== "AbortError") toast("Не удалось сделать скриншот");
+      }
+    });
+
+    async function copyLink(msg) {
+      try {
+        await navigator.clipboard.writeText(pageUrl());
+        toast(msg || "🔗 Ссылка скопирована");
+      } catch {
+        toast(pageUrl(), 5000);
+      }
+    }
+
+    document.getElementById("shareBtn").addEventListener("click", async () => {
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: "AR Portal", text: "Посмотри, что у меня в комнате 👀", url: pageUrl() });
+          return;
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
+      }
+      copyLink();
+    });
+
+    /* Прячем подсказку при первом взаимодействии с моделью */
+    viewer.addEventListener("camera-change", (e) => {
+      if (e.detail.source === "user-interaction" && !viewer.canActivateAR && isMobile) {
+        hint.classList.add("hidden");
+      }
+    }, { passive: true });
+
+    /* =========================================================
+       Старт
+       ========================================================= */
+    renderTabs();
+    renderSwatches();
+    animsEl.innerHTML = `<span class="chip muted">Загрузка…</span>`;
+    showLoader(0);
+
+    /* Если model-viewer не загрузился вообще (нет интернета / блокировщик) */
+    setTimeout(() => {
+      if (!customElements.get("model-viewer")) {
+        loader.classList.add("hidden");
+        setHint("⚠️", "Не удалось загрузить 3D-движок. Проверьте соединение и обновите страницу");
+      }
+    }, 10000);
+  </script>
+</body>
+</html>
